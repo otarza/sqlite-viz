@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SQLite Schema Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+            min-height: 100vh;
+            color: #e0e0e0;
+            overflow: hidden;
+        }
+
+        .container {
+            display: flex;
+            height: 100vh;
+        }
+
+        .sidebar {
+            width: 350px;
+            background: rgba(15, 12, 41, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 30px;
+            border-right: 1px solid rgba(255, 255, 255, 0.1);
+            overflow-y: auto;
+            box-shadow: 4px 0 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .sidebar h1 {
+            font-size: 24px;
+            font-weight: 700;
+            margin-bottom: 10px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .sidebar h1::before {
+            content: "📚";
+            -webkit-text-fill-color: initial;
+        }
+
+        .subtitle {
+            color: #9ca3af;
+            font-size: 14px;
+            margin-bottom: 25px;
+        }
+
+        .schema-input {
+            width: 100%;
+            height: 300px;
+            background: rgba(30, 27, 75, 0.6);
+            border: 2px solid rgba(102, 126, 234, 0.3);
+            border-radius: 12px;
+            padding: 15px;
+            color: #e0e0e0;
+            font-family: 'Fira Code', 'Monaco', monospace;
+            font-size: 13px;
+            resize: vertical;
+            transition: all 0.3s ease;
+        }
+
+        .schema-input:focus {
+            outline: none;
+            border-color: rgba(102, 126, 234, 0.6);
+            background: rgba(30, 27, 75, 0.8);
+            box-shadow: 0 0 20px rgba(102, 126, 234, 0.2);
+        }
+
+        .btn-visualize {
+            width: 100%;
+            margin-top: 20px;
+            padding: 14px 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 10px;
+            color: white;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
+        }
+
+        .btn-visualize:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 25px rgba(102, 126, 234, 0.4);
+        }
+
+        .canvas-container {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            background: radial-gradient(circle at 20% 50%, rgba(102, 126, 234, 0.1) 0%, transparent 50%),
+                        radial-gradient(circle at 80% 80%, rgba(118, 75, 162, 0.1) 0%, transparent 50%);
+        }
+
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .table-card {
+            position: absolute;
+            background: linear-gradient(145deg, rgba(30, 27, 75, 0.95), rgba(48, 43, 99, 0.95));
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(102, 126, 234, 0.4);
+            border-radius: 16px;
+            padding: 0;
+            min-width: 220px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+            animation: fadeIn 0.5s ease;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: scale(0.9);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1);
+            }
+        }
+
+        .table-card:hover:not(.dragging) {
+            box-shadow: 0 12px 40px rgba(102, 126, 234, 0.3);
+        }
+
+        .table-card.dragging {
+            opacity: 0.95;
+            box-shadow: 0 15px 50px rgba(102, 126, 234, 0.5);
+            z-index: 1000;
+            transition: none !important;
+        }
+
+        .table-card.dragging .table-header {
+            cursor: grabbing !important;
+        }
+
+        .table-header {
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.3), rgba(118, 75, 162, 0.3));
+            padding: 12px 16px;
+            border-radius: 16px 16px 0 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            cursor: grab;
+        }
+
+        .table-header:active {
+            cursor: grabbing;
+        }
+
+        .table-name {
+            font-size: 16px;
+            font-weight: 600;
+            color: #f3f4f6;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .table-name::before {
+            content: "📋";
+            font-size: 18px;
+        }
+
+        .table-columns {
+            padding: 12px;
+        }
+
+        .column-item {
+            padding: 8px 12px;
+            margin: 4px 0;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 8px;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.2s ease;
+        }
+
+        .column-item:hover {
+            background: rgba(102, 126, 234, 0.1);
+            transform: translateX(2px);
+        }
+
+        .column-name {
+            color: #e0e0e0;
+            font-weight: 500;
+        }
+
+        .column-type {
+            color: #9ca3af;
+            font-size: 12px;
+            background: rgba(102, 126, 234, 0.15);
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+
+        .primary-key {
+            display: inline-block;
+            margin-left: 6px;
+            color: #fbbf24;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .foreign-key {
+            display: inline-block;
+            margin-left: 6px;
+            color: #34d399;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .stats {
+            margin-top: 30px;
+            padding: 20px;
+            background: rgba(30, 27, 75, 0.6);
+            border-radius: 12px;
+            border: 1px solid rgba(102, 126, 234, 0.2);
+        }
+
+        .stats h3 {
+            font-size: 14px;
+            color: #9ca3af;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            margin: 8px 0;
+            font-size: 14px;
+        }
+
+        .stat-value {
+            color: #667eea;
+            font-weight: 600;
+        }
+
+        .example-text {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(102, 126, 234, 0.1);
+            border-radius: 8px;
+            border-left: 3px solid #667eea;
+            font-size: 12px;
+            color: #9ca3af;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <h1>Schema Visualizer</h1>
+            <p class="subtitle">Educational SQL Database Explorer</p>
+            
+            <textarea class="schema-input" placeholder="Paste your SQLite schema here...
+
+Example:
+CREATE TABLE students (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    class_id INTEGER,
+    FOREIGN KEY (class_id) REFERENCES classes(id)
+);
+
+CREATE TABLE classes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    teacher_id INTEGER,
+    FOREIGN KEY (teacher_id) REFERENCES teachers(id)
+);"></textarea>
+            
+            <button class="btn-visualize" onclick="visualizeSchema()">
+                ✨ Visualize Schema
+            </button>
+            
+            <div class="stats" id="stats" style="display: none;">
+                <h3>Schema Statistics</h3>
+                <div class="stat-item">
+                    <span>Tables</span>
+                    <span class="stat-value" id="tableCount">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>Columns</span>
+                    <span class="stat-value" id="columnCount">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>Relationships</span>
+                    <span class="stat-value" id="relationCount">0</span>
+                </div>
+            </div>
+            
+            <div class="example-text">
+                💡 <strong>Tip:</strong> Drag tables around to organize your schema. Foreign key relationships are shown with animated connections.
+            </div>
+        </div>
+        
+        <div class="canvas-container" id="canvasContainer">
+            <canvas id="canvas"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const canvasContainer = document.getElementById('canvasContainer');
+        
+        let tables = [];
+        let connections = [];
+        let draggedTable = null;
+        let dragOffset = { x: 0, y: 0 };
+        let animationFrame = 0;
+
+        function resizeCanvas() {
+            canvas.width = canvasContainer.offsetWidth;
+            canvas.height = canvasContainer.offsetHeight;
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function parseSchema() {
+            const schemaText = document.querySelector('.schema-input').value;
+            // Updated regex to handle quoted identifiers and IF NOT EXISTS
+            const tableRegex = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["']?(\w+)["']?\s*\(([\s\S]*?)\);/gi;
+            const tables = [];
+            const connections = [];
+            
+            let match;
+            while ((match = tableRegex.exec(schemaText)) !== null) {
+                const tableName = match[1];
+                const tableContent = match[2];
+                
+                const columns = [];
+                const lines = tableContent.split(',').map(line => line.trim());
+                
+                // Track primary keys defined at the end
+                const primaryKeys = [];
+                
+                for (const line of lines) {
+                    // Handle FOREIGN KEY definitions
+                    if (line.match(/^\s*FOREIGN\s+KEY/i)) {
+                        const fkMatch = line.match(/FOREIGN\s+KEY\s*\(\s*["']?(\w+)["']?\s*\)\s+REFERENCES\s+["']?(\w+)["']?\s*\(\s*["']?(\w+)["']?\s*\)/i);
+                        if (fkMatch) {
+                            connections.push({
+                                from: tableName,
+                                to: fkMatch[2],
+                                fromColumn: fkMatch[1],
+                                toColumn: fkMatch[3]
+                            });
+                            // Mark column as foreign key
+                            const col = columns.find(c => c.name === fkMatch[1]);
+                            if (col) col.isForeign = true;
+                        }
+                    } 
+                    // Handle PRIMARY KEY definitions at the end
+                    else if (line.match(/^\s*PRIMARY\s+KEY/i)) {
+                        const pkMatch = line.match(/PRIMARY\s+KEY\s*\(\s*["']?(\w+)["']?\s*\)/i);
+                        if (pkMatch) {
+                            primaryKeys.push(pkMatch[1]);
+                        }
+                    }
+                    // Handle regular column definitions
+                    else if (!line.match(/^\s*(UNIQUE|CHECK|CONSTRAINT)/i)) {
+                        // Updated to handle quoted column names
+                        const columnMatch = line.match(/^\s*["']?(\w+)["']?\s+([A-Z]+[A-Z0-9]*(?:\([^)]+\))?)\s*(.*)$/i);
+                        if (columnMatch) {
+                            const columnName = columnMatch[1];
+                            const columnType = columnMatch[2];
+                            const constraints = columnMatch[3] || '';
+                            
+                            columns.push({
+                                name: columnName,
+                                type: columnType,
+                                isPrimary: /PRIMARY\s+KEY/i.test(constraints),
+                                isUnique: /UNIQUE/i.test(constraints),
+                                isNotNull: /NOT\s+NULL/i.test(constraints)
+                            });
+                        }
+                    }
+                }
+                
+                // Mark columns as primary if they were defined in PRIMARY KEY clause
+                primaryKeys.forEach(pkName => {
+                    const col = columns.find(c => c.name === pkName);
+                    if (col) col.isPrimary = true;
+                });
+                
+                // Check for inline foreign keys with REFERENCES
+                for (const line of lines) {
+                    if (!line.match(/^\s*FOREIGN\s+KEY/i)) {
+                        const inlineFkMatch = line.match(/^\s*["']?(\w+)["']?.*REFERENCES\s+["']?(\w+)["']?\s*\(\s*["']?(\w+)["']?\s*\)/i);
+                        if (inlineFkMatch) {
+                            connections.push({
+                                from: tableName,
+                                to: inlineFkMatch[2],
+                                fromColumn: inlineFkMatch[1],
+                                toColumn: inlineFkMatch[3]
+                            });
+                            
+                            // Mark column as foreign key
+                            const col = columns.find(c => c.name === inlineFkMatch[1]);
+                            if (col) col.isForeign = true;
+                        }
+                    }
+                }
+                
+                tables.push({ name: tableName, columns });
+            }
+            
+            return { tables, connections };
+        }
+
+        function createTableElement(table, x, y) {
+            const div = document.createElement('div');
+            div.className = 'table-card';
+            div.style.left = x + 'px';
+            div.style.top = y + 'px';
+            div.dataset.tableName = table.name;
+            
+            const header = document.createElement('div');
+            header.className = 'table-header';
+            header.innerHTML = `<div class="table-name">${table.name}</div>`;
+            
+            const columnsDiv = document.createElement('div');
+            columnsDiv.className = 'table-columns';
+            
+            table.columns.forEach(column => {
+                const columnDiv = document.createElement('div');
+                columnDiv.className = 'column-item';
+                
+                let badges = '';
+                if (column.isPrimary) badges += '<span class="primary-key">PK</span>';
+                if (column.isForeign) badges += '<span class="foreign-key">FK</span>';
+                
+                columnDiv.innerHTML = `
+                    <span class="column-name">${column.name}${badges}</span>
+                    <span class="column-type">${column.type}</span>
+                `;
+                columnsDiv.appendChild(columnDiv);
+            });
+            
+            div.appendChild(header);
+            div.appendChild(columnsDiv);
+            
+            // Make draggable
+            div.addEventListener('mousedown', startDrag);
+            
+            return div;
+        }
+
+        function startDrag(e) {
+            if (e.target.closest('.table-header')) {
+                draggedTable = e.currentTarget;
+                draggedTable.classList.add('dragging');
+                draggedTable.style.zIndex = '1000';
+                
+                // Prevent text selection during drag
+                document.body.style.userSelect = 'none';
+                
+                const rect = draggedTable.getBoundingClientRect();
+                dragOffset.x = e.clientX - rect.left;
+                dragOffset.y = e.clientY - rect.top;
+                
+                document.addEventListener('mousemove', drag);
+                document.addEventListener('mouseup', stopDrag);
+                e.preventDefault();
+            }
+        }
+
+        function drag(e) {
+            if (draggedTable) {
+                const containerRect = canvasContainer.getBoundingClientRect();
+                const x = e.clientX - containerRect.left - dragOffset.x;
+                const y = e.clientY - containerRect.top - dragOffset.y;
+                
+                // Direct position update without any delays
+                draggedTable.style.left = Math.max(0, Math.min(x, containerRect.width - draggedTable.offsetWidth)) + 'px';
+                draggedTable.style.top = Math.max(0, Math.min(y, containerRect.height - draggedTable.offsetHeight)) + 'px';
+                
+                // Update connections immediately
+                drawConnections();
+            }
+        }
+
+        function stopDrag() {
+            if (draggedTable) {
+                draggedTable.classList.remove('dragging');
+                draggedTable.style.zIndex = '';
+                draggedTable = null;
+                
+                // Re-enable text selection
+                document.body.style.userSelect = '';
+                
+                document.removeEventListener('mousemove', drag);
+                document.removeEventListener('mouseup', stopDrag);
+            }
+        }
+
+        function drawConnections() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            connections.forEach(conn => {
+                const fromTable = document.querySelector(`[data-table-name="${conn.from}"]`);
+                const toTable = document.querySelector(`[data-table-name="${conn.to}"]`);
+                
+                if (fromTable && toTable) {
+                    const fromRect = fromTable.getBoundingClientRect();
+                    const toRect = toTable.getBoundingClientRect();
+                    const containerRect = canvasContainer.getBoundingClientRect();
+                    
+                    const fromX = fromRect.left - containerRect.left + fromRect.width / 2;
+                    const fromY = fromRect.top - containerRect.top + fromRect.height / 2;
+                    const toX = toRect.left - containerRect.left + toRect.width / 2;
+                    const toY = toRect.top - containerRect.top + toRect.height / 2;
+                    
+                    // Draw connection line with gradient
+                    const gradient = ctx.createLinearGradient(fromX, fromY, toX, toY);
+                    gradient.addColorStop(0, 'rgba(102, 126, 234, 0.4)');
+                    gradient.addColorStop(0.5, 'rgba(118, 75, 162, 0.6)');
+                    gradient.addColorStop(1, 'rgba(102, 126, 234, 0.4)');
+                    
+                    ctx.strokeStyle = gradient;
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([8, 4]);
+                    ctx.lineDashOffset = -animationFrame;
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(fromX, fromY);
+                    
+                    // Create curved line
+                    const cp1x = fromX + (toX - fromX) / 3;
+                    const cp1y = fromY;
+                    const cp2x = fromX + 2 * (toX - fromX) / 3;
+                    const cp2y = toY;
+                    
+                    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, toX, toY);
+                    ctx.stroke();
+                    
+                    // Draw arrow
+                    ctx.setLineDash([]);
+                    const angle = Math.atan2(toY - cp2y, toX - cp2x);
+                    ctx.save();
+                    ctx.translate(toX, toY);
+                    ctx.rotate(angle);
+                    ctx.beginPath();
+                    ctx.moveTo(-10, -5);
+                    ctx.lineTo(0, 0);
+                    ctx.lineTo(-10, 5);
+                    ctx.strokeStyle = 'rgba(118, 75, 162, 0.8)';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            });
+        }
+
+        let animationId = null;
+        function animate() {
+            animationFrame = (animationFrame + 0.1) % 16;
+            drawConnections();
+            animationId = requestAnimationFrame(animate);
+        }
+
+        function startAnimation() {
+            if (!animationId) {
+                animate();
+            }
+        }
+
+        function stopAnimation() {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+        }
+
+        function visualizeSchema() {
+            const parsed = parseSchema();
+            tables = parsed.tables;
+            connections = parsed.connections;
+            
+            // Clear existing tables
+            const existingTables = canvasContainer.querySelectorAll('.table-card');
+            existingTables.forEach(table => table.remove());
+            
+            // Create table elements in a grid layout
+            const spacing = 250;
+            const startX = 50;
+            const startY = 50;
+            const maxPerRow = Math.floor(canvasContainer.offsetWidth / spacing);
+            
+            tables.forEach((table, index) => {
+                const row = Math.floor(index / maxPerRow);
+                const col = index % maxPerRow;
+                const x = startX + col * spacing;
+                const y = startY + row * 200;
+                
+                const tableElement = createTableElement(table, x, y);
+                canvasContainer.appendChild(tableElement);
+            });
+            
+            // Update stats
+            document.getElementById('stats').style.display = 'block';
+            document.getElementById('tableCount').textContent = tables.length;
+            document.getElementById('columnCount').textContent = tables.reduce((sum, t) => sum + t.columns.length, 0);
+            document.getElementById('relationCount').textContent = connections.length;
+            
+            // Draw connections and start animation
+            drawConnections();
+            startAnimation();
+        }
+
+        // Start animation when page loads
+        startAnimation();
+    </script>
+</body>
+</html>
